@@ -555,3 +555,225 @@ export function getRatingResults(state) {
     }))
     .sort((a, b) => b.score - a.score)
 }
+
+export function estimateActivityOutcome(trainee, activityKey, partners = []) {
+  const activity = CFG.activities[activityKey]
+  if (!activity) return null
+
+  const mult = getTrainingMultiplier(trainee, partners, {})
+
+  const statGains = {}
+  for (const [stat, range] of Object.entries(activity.statGain || {})) {
+    const avg = Math.round(((range[0] + range[1]) / 2) * mult)
+    statGains[stat] = avg
+  }
+
+  const fatigueAvg = Math.round((activity.fatigue[0] + activity.fatigue[1]) / 2)
+  const stressAvg = Math.round((activity.stress[0] + activity.stress[1]) / 2)
+
+  let fansGain = 0
+  if (activity.fansGain) {
+    fansGain = Math.round((activity.fansGain[0] + activity.fansGain[1]) / 2)
+  }
+
+  return {
+    statGains,
+    fatigueChange: fatigueAvg,
+    stressChange: stressAvg,
+    fansGain,
+    moneyCost: activity.moneyCost,
+  }
+}
+
+export function getFatigueWarnings(trainee, activityKey) {
+  const activity = CFG.activities[activityKey]
+  if (!activity) return []
+
+  const warnings = []
+  const fatigueAvg = Math.round((activity.fatigue[0] + activity.fatigue[1]) / 2)
+  const stressAvg = Math.round((activity.stress[0] + activity.stress[1]) / 2)
+  const newFatigue = Math.min(100, trainee.fatigue + fatigueAvg)
+  const newStress = Math.min(100, trainee.stress + stressAvg)
+
+  if (activity.requiresTraining && trainee.stress >= CFG.thresholds.stressBreakdown) {
+    warnings.push({
+      level: 'danger',
+      text: '压力过高，无法进行训练',
+    })
+    return warnings
+  }
+
+  if (trainee.fatigue >= CFG.thresholds.fatigueCollapse) {
+    warnings.push({
+      level: 'danger',
+      text: '已过度疲劳，将被迫休息',
+    })
+    return warnings
+  }
+
+  if (newFatigue >= CFG.thresholds.fatigueCollapse) {
+    warnings.push({
+      level: 'danger',
+      text: `疲劳将达到 ${newFatigue}，明日将被迫休息`,
+    })
+  } else if (newFatigue >= CFG.thresholds.fatigueExhausted) {
+    warnings.push({
+      level: 'warning',
+      text: `疲劳将达到 ${newFatigue}，训练效果减半`,
+    })
+  }
+
+  if (newStress >= CFG.thresholds.stressBreakdown) {
+    warnings.push({
+      level: 'danger',
+      text: `压力将达到 ${newStress}，明日无法训练`,
+    })
+  } else if (newStress >= CFG.thresholds.stressHigh) {
+    warnings.push({
+      level: 'warning',
+      text: `压力将达到 ${newStress}，训练效果 -20%`,
+    })
+  }
+
+  return warnings
+}
+
+export function recommendActivities(trainee, allTrainees, relationships) {
+  if (trainee.status === 'left' || trainee.illnessDays > 0) return []
+
+  const score = calcTraineeScore(trainee)
+  const needsRest =
+    trainee.fatigue >= CFG.thresholds.fatigueExhausted ||
+    trainee.stress >= CFG.thresholds.stressHigh
+
+  if (needsRest) {
+    return [{ key: 'rest', reason: '疲劳或压力过高，建议休息', priority: 100 }]
+  }
+
+  const w = CFG.rating.scoreWeights
+  const statPriorities = CFG.stats
+    .map((key) => ({
+      key,
+      value: trainee.stats[key],
+      weight: w[key],
+      score: (100 - trainee.stats[key]) * w[key],
+    }))
+    .sort((a, b) => b.score - a.score)
+
+  const activityScores = []
+
+  for (const [actKey, act] of Object.entries(CFG.activities)) {
+    if (!act.requiresTraining && actKey !== 'pr' && actKey !== 'rest') continue
+
+    let score = 0
+    let reasonParts = []
+
+    if (act.statGain) {
+      for (const [stat, range] of Object.entries(act.statGain)) {
+        const avgGain = (range[0] + range[1]) / 2
+        const priorityInfo = statPriorities.find((s) => s.key === stat)
+        const priorityMult = priorityInfo ? priorityInfo.score / 10 : 1
+        score += avgGain * priorityMult
+      }
+    }
+
+    if (act.fansGain) {
+      const avgFans = (act.fansGain[0] + act.fansGain[1]) / 2
+      score += avgFans * 0.02
+    }
+
+    const fatigueAvg = (act.fatigue[0] + act.fatigue[1]) / 2
+    const stressAvg = (act.stress[0] + act.stress[1]) / 2
+    if (trainee.fatigue + fatigueAvg >= CFG.thresholds.fatigueExhausted) {
+      score -= 20
+    }
+    if (trainee.stress + stressAvg >= CFG.thresholds.stressHigh) {
+      score -= 15
+    }
+    if (act.requiresTraining) {
+      score -= act.moneyCost * 0.005
+    }
+
+    if (act.requiresTraining) {
+      for (const other of allTrainees) {
+        if (other.id === trainee.id || other.status === 'left') continue
+        const rel = getRelationship(relationships, trainee.id, other.id)
+        if (rel >= CFG.relationships.synergyThreshold) {
+          score += 8
+          reasonParts.push(`与 ${other.name} 有默契加成`)
+        }
+      }
+    }
+
+    if (statPriorities[0] && act.statGain && act.statGain[statPriorities[0].key]) {
+      reasonParts.push(`提升弱项「${CFG.statLabels[statPriorities[0].key]}」`)
+    }
+    if (act.fansGain) {
+      reasonParts.push('获取粉丝')
+    }
+
+    activityScores.push({
+      key: actKey,
+      priority: Math.round(score),
+      reason: reasonParts.join('、') || '综合收益最优',
+    })
+  }
+
+  activityScores.sort((a, b) => b.priority - a.priority)
+  return activityScores.slice(0, 3)
+}
+
+export function estimateScheduleOutcome(trainees, schedule, relationships) {
+  const perTrainee = {}
+  let totalMoneyCost = 0
+  let totalFansGain = 0
+  const warnings = []
+
+  const activityGroups = {}
+  for (const [traineeId, activity] of Object.entries(schedule)) {
+    if (!activityGroups[activity]) activityGroups[activity] = []
+    activityGroups[activity].push(traineeId)
+  }
+
+  for (const trainee of trainees) {
+    if (trainee.status === 'left') continue
+    const activityKey = schedule[trainee.id]
+    if (!activityKey) {
+      perTrainee[trainee.id] = null
+      continue
+    }
+
+    const partners = (activityGroups[activityKey] || [])
+      .filter((id) => id !== trainee.id)
+      .map((id) => trainees.find((t) => t.id === id))
+      .filter(Boolean)
+
+    const estimate = estimateActivityOutcome(trainee, activityKey, partners)
+    perTrainee[trainee.id] = estimate
+
+    if (estimate) {
+      totalMoneyCost += estimate.moneyCost
+      totalFansGain += estimate.fansGain
+    }
+
+    const traineeWarnings = getFatigueWarnings(trainee, activityKey)
+    for (const w of traineeWarnings) {
+      warnings.push({ traineeId: trainee.id, traineeName: trainee.name, ...w })
+    }
+  }
+
+  const totalDailyCost =
+    CFG.dailyCosts.baseOperatingCost +
+    trainees.filter((t) => t.status === 'trainee').length * CFG.dailyCosts.perTraineeCost +
+    trainees.filter((t) => t.status === 'debuted').length * CFG.dailyCosts.perDebutedCost
+
+  totalMoneyCost += totalDailyCost
+
+  return {
+    perTrainee,
+    totalMoneyCost,
+    totalFansGain,
+    totalDailyCost,
+    warnings,
+  }
+}

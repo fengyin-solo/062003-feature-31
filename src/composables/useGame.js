@@ -10,6 +10,10 @@ import {
   calcProfit,
   calcTraineeScore,
   getRelationship,
+  recommendActivities,
+  estimateActivityOutcome,
+  estimateScheduleOutcome,
+  getFatigueWarnings,
 } from '../utils/gameLogic'
 import { saveToSlot } from '../utils/storage'
 
@@ -112,6 +116,36 @@ export function useGame() {
     return getRelationship(state.value.relationships, idA, idB)
   }
 
+  function getRecommendations(traineeId) {
+    if (!state.value) return []
+    const trainee = state.value.trainees.find((t) => t.id === traineeId)
+    if (!trainee) return []
+    return recommendActivities(trainee, state.value.trainees, state.value.relationships)
+  }
+
+  function getEstimate(traineeId, activityKey) {
+    if (!state.value) return null
+    const trainee = state.value.trainees.find((t) => t.id === traineeId)
+    if (!trainee) return null
+    return estimateActivityOutcome(trainee, activityKey)
+  }
+
+  function getWarnings(traineeId, activityKey) {
+    if (!state.value) return []
+    const trainee = state.value.trainees.find((t) => t.id === traineeId)
+    if (!trainee) return []
+    return getFatigueWarnings(trainee, activityKey)
+  }
+
+  const scheduleEstimate = computed(() => {
+    if (!state.value) return null
+    return estimateScheduleOutcome(
+      state.value.trainees,
+      state.value.schedule,
+      state.value.relationships
+    )
+  })
+
   return {
     state,
     currentSlot,
@@ -134,5 +168,9 @@ export function useGame() {
     getRatingResults: () => (state.value ? getRatingResults(state.value) : []),
     calcTraineeScore,
     autoSave,
+    getRecommendations,
+    getEstimate,
+    getWarnings,
+    scheduleEstimate,
   }
 }

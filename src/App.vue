@@ -18,6 +18,10 @@
     :can-end-day="canEndDay()"
     :rating-results="getRatingResults()"
     :calc-score="calcTraineeScore"
+    :get-recommendations="getRecommendations"
+    :get-estimate="getEstimate"
+    :get-warnings="getWarnings"
+    :schedule-estimate="scheduleEstimate"
     @back="backToMenu"
     @toggle-theme="toggleTheme"
     @set-schedule="setSchedule"
@@ -60,6 +64,10 @@ const {
   backToMenu,
   getRatingResults,
   calcTraineeScore,
+  getRecommendations,
+  getEstimate,
+  getWarnings,
+  scheduleEstimate,
 } = useGame()
 
 onMounted(() => {

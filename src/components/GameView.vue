@@ -26,6 +26,10 @@
           :trainees="activeTrainees"
           :schedule="state.schedule"
           :can-end="canEndDay"
+          :get-recommendations="getRecommendations"
+          :get-estimate="getEstimate"
+          :get-warnings="getWarnings"
+          :schedule-estimate="scheduleEstimate"
           @set="(id, act) => $emit('set-schedule', id, act)"
           @clear="$emit('clear-schedule')"
           @end-day="$emit('end-day')"
@@ -101,6 +105,10 @@ const props = defineProps({
   canEndDay: Boolean,
   ratingResults: Array,
   calcScore: Function,
+  getRecommendations: Function,
+  getEstimate: Function,
+  getWarnings: Function,
+  scheduleEstimate: Object,
 })
 
 const emit = defineEmits([
